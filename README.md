@@ -53,27 +53,147 @@ Each org needs a dedicated OAuth2 client that mcp-remote will use to authenticat
 
 ## Step 2 — Set up Claude Desktop with IDMC MCP servers
 
-Your `claude_desktop_config.json` (at `%LOCALAPPDATA%\Claude\claude_desktop_config.json`) needs an `mcpServers` block with one entry per IDMC MCP server. Each entry looks like this:
+Open `%LOCALAPPDATA%\Claude\claude_desktop_config.json` (create it if it doesn't exist) and replace its contents with the following, substituting your Client ID from Step 1 and your org's host URL in every entry.
+
+The host is typically:
+- US orgs: `dmp-us.informaticacloud.com`
+- EU orgs: `dmp-eu.informaticacloud.com`
 
 ```json
-"idmc-cdgc-metadata-search": {
-  "command": "cmd",
-  "args": [
-    "/c", "npx", "-y", "mcp-remote",
-    "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/cdgcsearchmetadata",
-    "8903",
-    "--static-oauth-client-info",
-    "{\"client_id\":\"YOUR_CLIENT_ID\"}"
-  ]
+{
+  "mcpServers": {
+    "idmc-cdgc-catalog-asset-history": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/cdgccatalogassethistory",
+        "8898","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    },
+    "idmc-address-verification": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/dqverifyaddress",
+        "8899","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    },
+    "idmc-cdgc-catalog-discovery": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/cdgccatalogdiscovery",
+        "8900","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    },
+    "idmc-cdgc-catalog-enrichment": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/cdgccatalogenrichment",
+        "8901","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    },
+    "idmc-cdgc-data-quality-score": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/cdgcdataqualityscore",
+        "8902","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    },
+    "idmc-cdgc-metadata-search": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/cdgcsearchmetadata",
+        "8903","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    },
+    "idmc-claire-data-exploration-agent": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/dataexplorationagent",
+        "8904","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    },
+    "idmc-claire-data-quality-agent": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/dataqualityagent",
+        "8905","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    },
+    "idmc-claire-orchestrator": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/datamanagementorchestrator",
+        "8906","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    },
+    "idmc-customer-identification": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/searchcustomer",
+        "8907","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    },
+    "idmc-order-management": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/ordermanagement",
+        "8908","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    },
+    "idmc-cdgc-data-profiling": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/cdgcdataprofiling",
+        "8909","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    },
+    "idmc-data-provisioning": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/dataprovisioning",
+        "8910","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    },
+    "idmc-data-quality-assets": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/dataqualityassets",
+        "8911","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    },
+    "idmc-asset-documentation": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/idmcassetdocumentation",
+        "8912","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    },
+    "idmc-asset-promotion": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/diassetpromotion",
+        "8913","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    },
+    "idmc-troubleshooting": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/troubleshooting",
+        "8914","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    },
+    "idmc-ipu-management": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/ipumanagement",
+        "8915","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    },
+    "idmc-mdm-configuration-authoring": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/mdm-configuration-authoring",
+        "8916","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    },
+    "idmc-mdm-data-stewarding": {
+      "command": "cmd",
+      "args": ["/c","npx","-y","mcp-remote",
+        "https://mcp.dmp-us.informaticacloud.com/mcp-servers/public/mdm-data-stewarding",
+        "8917","--static-oauth-client-info","{\"client_id\":\"YOUR_CLIENT_ID\"}"]
+    }
+  },
+  "claireIDMCAgent": {
+    "username": "your-idmc-username@example.com",
+    "password": "your-idmc-password",
+    "identity_url": "https://dmp-us.informaticacloud.com/identity-service",
+    "client_id": "cdlg_app",
+    "claire_api_url": "https://claire-gpt-api.dmp-us.informaticacloud.com"
+  }
 }
 ```
 
-The port numbers must be unique across all servers (this tool uses 8898–8917). The MCP server URLs follow the pattern:
-```
-https://mcp.<your-org-host>/mcp-servers/public/<server-name>
-```
-
-Your org host is typically `dmp-us.informaticacloud.com` for US orgs or `dmp-eu.informaticacloud.com` for EU.
+> **Note:** The `claireIDMCAgent` block is updated automatically by the org switcher on each switch — you only need to set it up once with any valid org's credentials. The switcher will overwrite it when you run `switch-org.js`.
 
 ---
 
