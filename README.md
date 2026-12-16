@@ -53,7 +53,23 @@ Each org needs a dedicated OAuth2 client that mcp-remote will use to authenticat
 
 ## Step 2 — Set up Claude Desktop with IDMC MCP servers
 
-Open `%LOCALAPPDATA%\Claude\claude_desktop_config.json` (create it if it doesn't exist) and replace its contents with the following, substituting your Client ID from Step 1 and your org's host URL in every entry.
+**Recommended: use Claude Code to set this up for you.** Open Claude Code and paste this prompt, filling in your values:
+
+```
+Set up my Claude Desktop MCP config for IDMC. Edit the file at
+%LOCALAPPDATA%\Claude\claude_desktop_config.json using the full
+mcpServers block from the idmc-org-switcher README at
+https://github.com/errcoughsf/idmc-org-switcher — replace
+YOUR_CLIENT_ID with <your client ID>, dmp-us.informaticacloud.com
+with <your org host>, and fill in the claireIDMCAgent block with
+username <your username>, password <your password>.
+```
+
+Claude Code will read the README, write the file, and handle the JSON formatting for you.
+
+---
+
+Alternatively, open `%LOCALAPPDATA%\Claude\claude_desktop_config.json` (create it if it doesn't exist) and replace its contents with the following, substituting your Client ID from Step 1 and your org's host URL in every entry.
 
 The host is typically:
 - US orgs: `dmp-us.informaticacloud.com`
