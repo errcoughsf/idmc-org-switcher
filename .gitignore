@@ -1,0 +1,6 @@
+# Sensitive — never commit these
+org-profiles.json
+org-snapshots/
+
+# Config backups
+*.bak.*

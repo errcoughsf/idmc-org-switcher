@@ -1,0 +1,29 @@
+{
+  "_comment": "Copy this file to org-profiles.json and fill in your org details. Run: node switch-org.js <profile-name>",
+  "profiles": {
+    "my-org": {
+      "description": "My Org - US",
+      "mcp_client_id": "YOUR_MCP_CLIENT_ID",
+      "mcp_base_url": "https://mcp.dmp-us.informaticacloud.com",
+      "claire_agent": {
+        "username": "your-username@example.com",
+        "password": "your-password",
+        "identity_url": "https://dmp-us.informaticacloud.com/identity-service",
+        "client_id": "cdlg_app",
+        "claire_api_url": "https://claire-gpt-api.dmp-us.informaticacloud.com"
+      }
+    },
+    "another-org": {
+      "description": "Another Org - US",
+      "mcp_client_id": "YOUR_MCP_CLIENT_ID",
+      "mcp_base_url": "https://mcp.dmp-us.informaticacloud.com",
+      "claire_agent": {
+        "username": "your-username@example.com",
+        "password": "your-password",
+        "identity_url": "https://dmp-us.informaticacloud.com/identity-service",
+        "client_id": "cdlg_app",
+        "claire_api_url": "https://claire-gpt-api.dmp-us.informaticacloud.com"
+      }
+    }
+  }
+}
