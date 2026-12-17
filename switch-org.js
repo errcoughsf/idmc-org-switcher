@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 'use strict';
 
+// Switches Claude Desktop between IDMC orgs by rewriting claude_desktop_config.json,
+// swapping OAuth token snapshots, and restarting the app.
+// Usage: node switch-org.js [org-name | --add]
+
 const fs    = require('fs');
 const path  = require('path');
 const net   = require('net');
@@ -8,14 +12,32 @@ const https = require('https');
 const { execSync, spawn } = require('child_process');
 const readline = require('readline');
 
+// Claude Desktop stores its config and token cache under these Windows env vars.
 const LOCAL_APPDATA   = process.env.LOCALAPPDATA;
 const USER_PROFILE    = process.env.USERPROFILE;
+
+// Primary config path. Some Claude Desktop installations also write a second copy
+// under Claude-Data/<version>/ — findDataConfig() locates that one dynamically.
 const MAIN_CONFIG     = path.join(LOCAL_APPDATA, 'Claude', 'claude_desktop_config.json');
+
+// mcp-remote stores OAuth tokens here. Files are named <url-hash>_tokens.json.
+// Both orgs share the same base URL so their cache keys collide — that's why we
+// snapshot and restore the whole directory on every switch instead of relying on
+// whatever tokens happen to be in the cache.
 const TOKEN_CACHE_DIR = path.join(USER_PROFILE, '.mcp-auth', 'mcp-remote-v1');
+
+// One subdirectory per org profile; each holds a copy of that org's token files.
 const SNAPSHOTS_DIR   = path.join(__dirname, 'org-snapshots');
+
+// Org profile definitions (credentials, client IDs, URLs). Gitignored.
 const PROFILES_PATH   = path.join(__dirname, 'org-profiles.json');
 
-// Fetch all MCP servers from the IDMC registry for a given host
+// --- registry ---
+
+// Fetches all MCP servers from the IDMC registry for a given host domain.
+// The registry is unauthenticated and paginated (cursor-based).
+// Server names like "com.informatica.idmc/data-server" are normalized to "idmc-data-server"
+// so they work as keys in claude_desktop_config.json without special quoting.
 function fetchMcpServers(domain) {
   return new Promise((resolve, reject) => {
     const registryHost = `hdm.${domain}`;
@@ -32,7 +54,7 @@ function fetchMcpServers(domain) {
             else resolve(all.map(s => ({
               name: s.server.name.replace('com.informatica.idmc/', 'idmc-').replace(/\//g, '-'),
               url:  s.server.remotes?.[0]?.url,
-            })).filter(s => s.url));
+            })).filter(s => s.url)); // drop any entries with no remote URL
           } catch (e) { reject(e); }
         });
       }).on('error', reject);
@@ -43,6 +65,8 @@ function fetchMcpServers(domain) {
 
 // --- helpers ---
 
+// Some Claude Desktop installations keep a second config copy in Claude-Data/<version>/.
+// Both copies need to be updated on every switch or one will be stale on next launch.
 function findDataConfig() {
   const dataRoot = path.join(LOCAL_APPDATA, 'Claude-Data');
   if (!fs.existsSync(dataRoot)) return null;
@@ -53,6 +77,9 @@ function findDataConfig() {
   return null;
 }
 
+// Identifies which org is currently active by reading the client_id from the
+// first MCP server entry and matching it against known profiles.
+// Returns null if the config is missing, malformed, or doesn't match any profile.
 function detectCurrentOrg(profiles) {
   if (!fs.existsSync(MAIN_CONFIG)) return null;
   try {
@@ -68,6 +95,9 @@ function detectCurrentOrg(profiles) {
   }
 }
 
+// Looks up Claude Desktop's AppX Package Family Name so we can launch it via
+// the shell: protocol instead of a hardcoded exe path (which changes per version).
+// Returns null if Claude isn't installed as an AppX package.
 function getClaudeAUMID() {
   try {
     const name = execSync(
@@ -80,22 +110,33 @@ function getClaudeAUMID() {
   }
 }
 
+// Creates a timestamped backup of a config file before overwriting it.
+// Stamp format: YYYYMMDDHHmmss (sortable, no special chars, safe in filenames).
 function backupConfig(cfgPath) {
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
   fs.copyFileSync(cfgPath, cfgPath + '.bak.' + stamp);
 }
 
+// Rewrites a claude_desktop_config.json in-place with the target org's settings.
+// Three things change per org:
+//   1. client_id  — each org has its own IDMC OAuth client
+//   2. MCP server base URL — in case orgs are on different data centers
+//   3. --callback-path — usually omitted (default /oauth/callback) but overridable
+//      per profile if someone registered a non-standard path in their OAuth client
+// Also writes the claireIDMCAgent block (login credentials for the CLAIRE agent tool).
 function applyProfile(cfgPath, profile) {
   const config = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
 
   for (const server of Object.values(config.mcpServers || {})) {
     const args = server.args;
 
+    // Update the OAuth client_id embedded in the mcp-remote command args.
     const idx = args.indexOf('--static-oauth-client-info');
     if (idx >= 0 && idx + 1 < args.length) {
       args[idx + 1] = JSON.stringify({ client_id: profile.mcp_client_id });
     }
 
+    // Swap the MCP server host if the target org uses a different data center.
     if (profile.mcp_base_url) {
       const targetHost = new URL(profile.mcp_base_url).host;
       for (let i = 0; i < args.length; i++) {
@@ -109,6 +150,8 @@ function applyProfile(cfgPath, profile) {
       }
     }
 
+    // Add, update, or remove the --callback-path override.
+    // Most orgs use the default /oauth/callback so this arg is absent entirely.
     const cpIdx = args.indexOf('--callback-path');
     if (profile.mcp_callback_path) {
       if (cpIdx >= 0) {
@@ -121,6 +164,7 @@ function applyProfile(cfgPath, profile) {
     }
   }
 
+  // Write login credentials for the CLAIRE agent tool (separate from OAuth).
   if (profile.claire_agent) {
     config.claireIDMCAgent = { ...profile.claire_agent };
   }
@@ -130,6 +174,11 @@ function applyProfile(cfgPath, profile) {
   console.log('  Updated:', cfgPath);
 }
 
+// --- token snapshots ---
+
+// Copies the current mcp-remote token cache to org-snapshots/<orgName>/.
+// Only saves .json files — the .txt verifier files are ephemeral and not needed.
+// Called before switching away from an org so we can restore it later.
 function saveTokenSnapshot(orgName) {
   if (!fs.existsSync(TOKEN_CACHE_DIR)) return;
   const snapDir = path.join(SNAPSHOTS_DIR, orgName);
@@ -141,10 +190,16 @@ function saveTokenSnapshot(orgName) {
   console.log(`  Saved ${files.length} token files for ${orgName}`);
 }
 
+// Replaces the entire token cache with a previously saved snapshot.
+// mcp-remote will silently refresh any expired access_tokens using the
+// refresh_token — so even a stale snapshot works without opening a browser.
+// Returns false if no snapshot exists (first time switching to this org).
 function restoreTokenSnapshot(orgName) {
   const snapDir = path.join(SNAPSHOTS_DIR, orgName);
   if (!fs.existsSync(snapDir) || !fs.readdirSync(snapDir).length) return false;
 
+  // Clear existing cache first — both orgs share the same URL-based hash keys,
+  // so leftover files from the previous org would collide with the restored ones.
   if (fs.existsSync(TOKEN_CACHE_DIR)) {
     for (const f of fs.readdirSync(TOKEN_CACHE_DIR)) {
       fs.unlinkSync(path.join(TOKEN_CACHE_DIR, f));
@@ -161,6 +216,8 @@ function restoreTokenSnapshot(orgName) {
   return true;
 }
 
+// Wipes the entire token cache. Used when switching to an org that has no snapshot
+// yet — a clean cache forces mcp-remote to open a browser for a fresh login.
 function clearTokenCache() {
   if (!fs.existsSync(TOKEN_CACHE_DIR)) return;
   const files = fs.readdirSync(TOKEN_CACHE_DIR);
@@ -168,6 +225,14 @@ function clearTokenCache() {
   console.log(`  Cleared ${files.length} cached OAuth tokens`);
 }
 
+// --- process management ---
+
+// Kills Claude Desktop and its mcp-remote children.
+// We scope the kill to processes whose exe path starts with the AppX install
+// location — this avoids accidentally killing Claude Code CLI (also named claude.exe)
+// which runs in the user's terminal and is a completely separate process.
+// mcp-remote children are killed by parent PID (not by name) for the same reason:
+// Claude Code also spawns mcp-remote processes and we must not touch those.
 function killClaude() {
   try {
     execSync(
@@ -194,6 +259,10 @@ function killClaude() {
   }
 }
 
+// Launches Claude Desktop via PowerShell Start-Process with the shell: URI.
+// We use PowerShell instead of explorer.exe because explorer.exe opens a
+// File Explorer window as a side effect when given a shell: URI from a script.
+// The 1500ms delay gives Windows time to fully release file handles after kill.
 function launchClaude(aumid) {
   if (!aumid) {
     console.log('  Could not detect Claude package — please launch Claude Desktop manually.');
@@ -211,6 +280,11 @@ function launchClaude(aumid) {
 
 // --- core switch ---
 
+// Performs a full org switch:
+//   1. Save current org's tokens (so we can restore them next time)
+//   2. Rewrite claude_desktop_config.json with the target org's settings
+//   3. Restore target org's tokens (or clear cache if no snapshot yet)
+//   4. Restart Claude Desktop
 function switchOrg(orgName, profiles) {
   const profile = profiles[orgName];
   if (!profile) {
@@ -220,11 +294,15 @@ function switchOrg(orgName, profiles) {
 
   console.log(`\nSwitching to: ${orgName}  (${profile.description})\n`);
 
+  // Save the current org's tokens before overwriting the config — after the
+  // config changes, detectCurrentOrg would return the new org, so we capture
+  // the old one first.
   const currentOrg = detectCurrentOrg(profiles);
   if (currentOrg && currentOrg !== orgName) {
     saveTokenSnapshot(currentOrg);
   }
 
+  // Update both config files if Claude-Data/ copy exists.
   const configs = [MAIN_CONFIG, findDataConfig()].filter(Boolean);
   for (const cfgPath of configs) applyProfile(cfgPath, profile);
 
@@ -234,6 +312,8 @@ function switchOrg(orgName, profiles) {
     console.log('  No saved tokens for this org — you will need to log in once.');
   }
 
+  // Fetch the AUMID before killing Claude so the AppX package query works
+  // even if Claude's process tree is in mid-shutdown.
   const aumid = getClaudeAUMID();
   killClaude();
   launchClaude(aumid);
@@ -246,6 +326,8 @@ function switchOrg(orgName, profiles) {
 
 // --- port scanner ---
 
+// Tests whether a TCP port is available by trying to bind to it.
+// Resolves to false on EADDRINUSE or any other error.
 function isPortAvailable(port) {
   return new Promise(resolve => {
     const server = net.createServer();
@@ -255,6 +337,10 @@ function isPortAvailable(port) {
   });
 }
 
+// Finds `count` consecutive-ish open ports starting from startPort.
+// Each port becomes an mcp-remote OAuth callback listener, so we need one per
+// MCP server. We scan at setup time rather than hardcoding ports because a
+// developer's machine may already have something on 8898–8917.
 async function findOpenPorts(count, startPort = 8898) {
   const ports = [];
   let port = startPort;
@@ -268,12 +354,18 @@ async function findOpenPorts(count, startPort = 8898) {
 
 // --- setup wizard ---
 
+// Wraps readline.question in a promise so we can use async/await throughout the wizard.
 function askQuestion(rl, prompt) {
   return new Promise(resolve => rl.question(prompt, answer => resolve(answer.trim())));
 }
 
+// IDMC OAuth clients have a hard limit of 20 redirect URIs.
+// Each MCP server needs its own URI (one port per server), so we can configure at most 20.
 const MAX_SERVERS = 20;
 
+// Shows all available servers and asks the user to pick exactly MAX_SERVERS of them.
+// If the registry returns fewer than MAX_SERVERS, all are used automatically.
+// Supports comma-separated numbers and ranges (e.g. "1-10, 12, 15-20").
 async function selectServers(rl, servers) {
   console.log('\n  Available MCP servers:\n');
   servers.forEach((s, i) => {
@@ -293,6 +385,7 @@ async function selectServers(rl, servers) {
     const input = await askQuestion(rl, `  Enter ${MAX_SERVERS} server numbers (e.g. 1, 3, 5-10, 12): `);
     if (!input) { console.error('\n  Cancelled.\n'); process.exit(1); }
 
+    // Parse the input into a de-duplicated set of 1-based indices.
     const indices = new Set();
     for (const part of input.split(/[\s,]+/)) {
       const range = part.match(/^(\d+)-(\d+)$/);
@@ -321,6 +414,10 @@ async function selectServers(rl, servers) {
   }
 }
 
+// First-time setup: builds claude_desktop_config.json from scratch.
+// Called automatically by addNewOrg() when no config exists yet.
+// Steps: fetch registry → user picks 20 servers → scan ports →
+//        print redirect URIs to register → ask for client ID → write config.
 async function setupConfig(rl) {
   console.log('\n  Setting up Claude Desktop MCP config...\n');
 
@@ -343,6 +440,8 @@ async function setupConfig(rl) {
   const ports = await findOpenPorts(servers.length);
   console.log(` found ${ports.length} open ports\n`);
 
+  // The user must register these URIs in their IDMC OAuth client before the wizard
+  // can continue — mcp-remote will redirect to these ports after login.
   console.log('  Register these redirect URIs in your IDMC OAuth client (Public type, Auth Code + PKCE):\n');
   console.log('  ' + ports.map(p => `http://127.0.0.1:${p}/oauth/callback`).join(', '));
   console.log('');
@@ -350,6 +449,7 @@ async function setupConfig(rl) {
   const clientId = await askQuestion(rl, '  OAuth Client ID (create the client in IDMC first, then paste here): ');
   if (!clientId) { console.error('\n  Cancelled.\n'); process.exit(1); }
 
+  // Build one mcp-remote entry per selected server, each on its own port.
   const mcpServers = {};
   servers.forEach(({ name, url }, i) => {
     mcpServers[name] = {
@@ -372,6 +472,9 @@ async function setupConfig(rl) {
 
 // --- add org wizard ---
 
+// Interactive wizard to add a new org profile to org-profiles.json.
+// If claude_desktop_config.json doesn't exist yet, runs setupConfig() first
+// so the user ends up with both a working MCP config and a new profile.
 async function addNewOrg() {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 
@@ -405,7 +508,7 @@ async function addNewOrg() {
       username,
       password,
       identity_url: `https://${domain}/identity-service`,
-      client_id: 'cdlg_app',
+      client_id: 'cdlg_app',  // fixed client ID for the CLAIRE agent tool, not the MCP OAuth client
       claire_api_url: `https://claire-gpt-api.${domain}`,
     },
   };
@@ -417,6 +520,8 @@ async function addNewOrg() {
 
 // --- exports (for tests) ---
 
+// When required as a module (e.g. by test.js), export the testable functions
+// and skip the interactive entry point below.
 if (require.main !== module) {
   module.exports = {
     fetchMcpServers,
@@ -441,6 +546,7 @@ if (argOrg === '--add') {
 } else if (argOrg) {
   switchOrg(argOrg, profiles);
 } else {
+  // No argument — show interactive org picker.
   const names = Object.keys(profiles);
   console.log('\nAvailable IDMC orgs:\n');
   names.forEach((n, i) => console.log(`  [${i + 1}] ${n.padEnd(20)} ${profiles[n].description}`));
