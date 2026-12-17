@@ -21,9 +21,27 @@ copy org-profiles.example.json org-profiles.json
 node switch-org.js --add
 ```
 
-If `claude_desktop_config.json` doesn't exist yet, the wizard sets it up automatically — it scans your machine for 20 available ports and prints the exact redirect URIs you need to register in IDMC:
+If `claude_desktop_config.json` doesn't exist yet, the wizard sets it up automatically:
+
+1. It queries the IDMC MCP server registry for your org's available servers (typically 30+)
+2. It lists them all and asks you to pick up to 20 — the IDMC OAuth client supports a maximum of 20 redirect URIs
+3. It scans for 20 available local ports and prints the exact redirect URIs to register
 
 ```
+Fetching MCP servers from registry... found 33 servers
+
+  Available MCP servers:
+
+   1.  idmc-access-management-server
+   2.  idmc-asset-management-server
+   ...
+  33.  idmc-workflow-server
+
+Your IDMC OAuth client supports a maximum of 20 redirect URIs.
+Select exactly 20 servers by entering their numbers (comma or space separated).
+
+  Enter 20 server numbers (e.g. 1, 3, 5-10, 12): 1-20
+
 Scanning for available ports... found 20 open ports
 
 Register these redirect URIs in your IDMC OAuth client (Public type, Auth Code + PKCE):

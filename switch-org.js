@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 'use strict';
 
-const fs   = require('fs');
-const path = require('path');
-const net  = require('net');
+const fs    = require('fs');
+const path  = require('path');
+const net   = require('net');
+const https = require('https');
 const { execSync, spawn } = require('child_process');
 const readline = require('readline');
 
@@ -14,29 +15,31 @@ const TOKEN_CACHE_DIR = path.join(USER_PROFILE, '.mcp-auth', 'mcp-remote-v1');
 const SNAPSHOTS_DIR   = path.join(__dirname, 'org-snapshots');
 const PROFILES_PATH   = path.join(__dirname, 'org-profiles.json');
 
-// All 20 IDMC MCP servers in port order
-const MCP_SERVERS = [
-  { name: 'idmc-cdgc-catalog-asset-history',   path: 'cdgccatalogassethistory' },
-  { name: 'idmc-address-verification',          path: 'dqverifyaddress' },
-  { name: 'idmc-cdgc-catalog-discovery',        path: 'cdgccatalogdiscovery' },
-  { name: 'idmc-cdgc-catalog-enrichment',       path: 'cdgccatalogenrichment' },
-  { name: 'idmc-cdgc-data-quality-score',       path: 'cdgcdataqualityscore' },
-  { name: 'idmc-cdgc-metadata-search',          path: 'cdgcsearchmetadata' },
-  { name: 'idmc-claire-data-exploration-agent', path: 'dataexplorationagent' },
-  { name: 'idmc-claire-data-quality-agent',     path: 'dataqualityagent' },
-  { name: 'idmc-claire-orchestrator',           path: 'datamanagementorchestrator' },
-  { name: 'idmc-customer-identification',       path: 'searchcustomer' },
-  { name: 'idmc-order-management',              path: 'ordermanagement' },
-  { name: 'idmc-cdgc-data-profiling',           path: 'cdgcdataprofiling' },
-  { name: 'idmc-data-provisioning',             path: 'dataprovisioning' },
-  { name: 'idmc-data-quality-assets',           path: 'dataqualityassets' },
-  { name: 'idmc-asset-documentation',           path: 'idmcassetdocumentation' },
-  { name: 'idmc-asset-promotion',               path: 'diassetpromotion' },
-  { name: 'idmc-troubleshooting',               path: 'troubleshooting' },
-  { name: 'idmc-ipu-management',                path: 'ipumanagement' },
-  { name: 'idmc-mdm-configuration-authoring',   path: 'mdm-configuration-authoring' },
-  { name: 'idmc-mdm-data-stewarding',           path: 'mdm-data-stewarding' },
-];
+// Fetch all MCP servers from the IDMC registry for a given host
+function fetchMcpServers(domain) {
+  return new Promise((resolve, reject) => {
+    const registryHost = `hdm.${domain}`;
+    function fetchPage(cursor, accumulated) {
+      const url = `https://${registryHost}/mcp-registry/v0.1/servers?limit=100${cursor ? '&cursor=' + cursor : ''}`;
+      https.get(url, res => {
+        let body = '';
+        res.on('data', d => body += d);
+        res.on('end', () => {
+          try {
+            const data = JSON.parse(body);
+            const all = accumulated.concat(data.servers || []);
+            if (data.nextCursor) fetchPage(data.nextCursor, all);
+            else resolve(all.map(s => ({
+              name: s.server.name.replace('com.informatica.idmc/', 'idmc-').replace(/\//g, '-'),
+              url:  s.server.remotes?.[0]?.url,
+            })).filter(s => s.url));
+          } catch (e) { reject(e); }
+        });
+      }).on('error', reject);
+    }
+    fetchPage(null, []);
+  });
+}
 
 // --- helpers ---
 
@@ -269,14 +272,75 @@ function askQuestion(rl, prompt) {
   return new Promise(resolve => rl.question(prompt, answer => resolve(answer.trim())));
 }
 
+const MAX_SERVERS = 20;
+
+async function selectServers(rl, servers) {
+  console.log('\n  Available MCP servers:\n');
+  servers.forEach((s, i) => {
+    console.log(`    ${String(i + 1).padStart(2)}.  ${s.name}`);
+  });
+  console.log('');
+
+  if (servers.length <= MAX_SERVERS) {
+    console.log(`  All ${servers.length} servers will be configured (within the 20-server OAuth limit).\n`);
+    return servers;
+  }
+
+  console.log(`  Your IDMC OAuth client supports a maximum of ${MAX_SERVERS} redirect URIs.`);
+  console.log(`  Select exactly ${MAX_SERVERS} servers by entering their numbers (comma or space separated).\n`);
+
+  while (true) {
+    const input = await askQuestion(rl, `  Enter ${MAX_SERVERS} server numbers (e.g. 1, 3, 5-10, 12): `);
+    if (!input) { console.error('\n  Cancelled.\n'); process.exit(1); }
+
+    const indices = new Set();
+    for (const part of input.split(/[\s,]+/)) {
+      const range = part.match(/^(\d+)-(\d+)$/);
+      if (range) {
+        for (let n = parseInt(range[1]); n <= parseInt(range[2]); n++) indices.add(n);
+      } else if (/^\d+$/.test(part)) {
+        indices.add(parseInt(part));
+      }
+    }
+
+    const invalid = [...indices].filter(n => n < 1 || n > servers.length);
+    if (invalid.length) {
+      console.log(`  Invalid numbers: ${invalid.join(', ')} — must be between 1 and ${servers.length}. Try again.\n`);
+      continue;
+    }
+    if (indices.size !== MAX_SERVERS) {
+      console.log(`  Selected ${indices.size} server(s) — you must select exactly ${MAX_SERVERS}. Try again.\n`);
+      continue;
+    }
+
+    const selected = [...indices].sort((a, b) => a - b).map(n => servers[n - 1]);
+    console.log('\n  Selected servers:');
+    selected.forEach(s => console.log(`    - ${s.name}`));
+    console.log('');
+    return selected;
+  }
+}
+
 async function setupConfig(rl) {
   console.log('\n  Setting up Claude Desktop MCP config...\n');
 
   const domain = await askQuestion(rl, '  IDMC host (e.g. dmp-us.informaticacloud.com):  ');
   if (!domain) { console.error('\n  Cancelled.\n'); process.exit(1); }
 
-  process.stdout.write('\n  Scanning for available ports...');
-  const ports = await findOpenPorts(MCP_SERVERS.length);
+  process.stdout.write('\n  Fetching MCP servers from registry...');
+  let allServers;
+  try {
+    allServers = await fetchMcpServers(domain);
+    console.log(` found ${allServers.length} servers\n`);
+  } catch (e) {
+    console.log(' failed — registry unreachable. Check your IDMC host.\n');
+    process.exit(1);
+  }
+
+  const servers = await selectServers(rl, allServers);
+
+  process.stdout.write('  Scanning for available ports...');
+  const ports = await findOpenPorts(servers.length);
   console.log(` found ${ports.length} open ports\n`);
 
   console.log('  Register these redirect URIs in your IDMC OAuth client (Public type, Auth Code + PKCE):\n');
@@ -287,12 +351,12 @@ async function setupConfig(rl) {
   if (!clientId) { console.error('\n  Cancelled.\n'); process.exit(1); }
 
   const mcpServers = {};
-  MCP_SERVERS.forEach(({ name, path: mcpPath }, i) => {
+  servers.forEach(({ name, url }, i) => {
     mcpServers[name] = {
       command: 'cmd',
       args: [
         '/c', 'npx', '-y', 'mcp-remote',
-        `https://mcp.${domain}/mcp-servers/public/${mcpPath}`,
+        url,
         String(ports[i]),
         '--static-oauth-client-info',
         JSON.stringify({ client_id: clientId }),
