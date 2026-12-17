@@ -220,21 +220,73 @@ function switchOrg(orgName, profiles) {
   console.log(`\nDone. ${msg}\n`);
 }
 
+// --- add org wizard ---
+
+function askQuestion(rl, prompt) {
+  return new Promise(resolve => rl.question(prompt, answer => resolve(answer.trim())));
+}
+
+async function addNewOrg() {
+  const existing = JSON.parse(fs.readFileSync(PROFILES_PATH, 'utf8'));
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+
+  console.log('\nConfigure a new IDMC org\n');
+  console.log('  Tip: When creating the OAuth client in IDMC, choose "Public" (not Confidential).\n');
+
+  const key         = await askQuestion(rl, '  Profile name (e.g. my-org):                    ');
+  const description = await askQuestion(rl, '  Description (e.g. My Org - US):                ');
+  const domain      = await askQuestion(rl, '  IDMC host (e.g. dmp-us.informaticacloud.com):  ');
+  const clientId    = await askQuestion(rl, '  OAuth Client ID:                                ');
+  const username    = await askQuestion(rl, '  IDMC username:                                  ');
+  const password    = await askQuestion(rl, '  IDMC password:                                  ');
+
+  rl.close();
+
+  if (!key || !domain || !clientId || !username) {
+    console.error('\n  Cancelled — profile name, host, client ID, and username are required.\n');
+    process.exit(1);
+  }
+
+  existing.profiles[key] = {
+    description: description || key,
+    mcp_client_id: clientId,
+    mcp_base_url: `https://mcp.${domain}`,
+    claire_agent: {
+      username,
+      password,
+      identity_url: `https://${domain}/identity-service`,
+      client_id: 'cdlg_app',
+      claire_api_url: `https://claire-gpt-api.${domain}`
+    }
+  };
+
+  fs.writeFileSync(PROFILES_PATH, JSON.stringify(existing, null, 2) + '\n');
+  console.log(`\n  Org "${key}" added.`);
+  console.log(`  Run: node switch-org.js ${key}\n`);
+}
+
 // --- entry point ---
 
 const profiles = JSON.parse(fs.readFileSync(PROFILES_PATH, 'utf8')).profiles;
 const argOrg = process.argv[2];
 
-if (argOrg) {
+if (argOrg === '--add') {
+  addNewOrg();
+} else if (argOrg) {
   switchOrg(argOrg, profiles);
 } else {
   const names = Object.keys(profiles);
   console.log('\nAvailable IDMC orgs:\n');
   names.forEach((n, i) => console.log(`  [${i + 1}] ${n.padEnd(20)} ${profiles[n].description}`));
+  console.log('\n  [a] Add a new org\n');
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  rl.question('\nSelect org (number or name): ', answer => {
+  rl.question('Select org (number, name, or a): ', answer => {
     rl.close();
+    if (answer.trim().toLowerCase() === 'a') {
+      addNewOrg();
+      return;
+    }
     const num = parseInt(answer, 10);
     const chosen = (!isNaN(num) && num >= 1 && num <= names.length)
       ? names[num - 1]

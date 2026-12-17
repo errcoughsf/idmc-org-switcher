@@ -20,6 +20,7 @@ Each org needs a dedicated OAuth2 client that mcp-remote will use to authenticat
 3. Click **New OAuth2 Client** (or **Add**)
 4. Fill in the fields:
    - **Name:** anything descriptive, e.g. `Claude Desktop MCP`
+   - **Client type:** **Public** (not Confidential — public clients use PKCE without a client secret, which is what mcp-remote requires)
    - **Grant type:** Authorization Code
    - **PKCE:** Enabled (required)
    - **Redirect URIs:** add all 20 of these:
@@ -258,6 +259,16 @@ node switch-org.js another-org
 ```
 
 Or double-click `switch-org.bat` for an interactive menu.
+
+## Adding a new org
+
+Run the wizard and answer the prompts:
+
+```
+node switch-org.js --add
+```
+
+Or choose `[a]` from the interactive menu. The wizard will ask for your IDMC host, OAuth Client ID, and login credentials, then add the new profile to `org-profiles.json` automatically.
 
 ---
 
