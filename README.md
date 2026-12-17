@@ -22,28 +22,9 @@ Each org needs a dedicated OAuth2 client that mcp-remote will use to authenticat
    - **Name:** anything descriptive, e.g. `Claude Desktop MCP`
    - **Grant type:** Authorization Code
    - **PKCE:** Enabled (required)
-   - **Redirect URIs:** add all 20 of these, one per line:
+   - **Redirect URIs:** add all 20 of these:
      ```
-     http://127.0.0.1:8898/oauth/callback
-     http://127.0.0.1:8899/oauth/callback
-     http://127.0.0.1:8900/oauth/callback
-     http://127.0.0.1:8901/oauth/callback
-     http://127.0.0.1:8902/oauth/callback
-     http://127.0.0.1:8903/oauth/callback
-     http://127.0.0.1:8904/oauth/callback
-     http://127.0.0.1:8905/oauth/callback
-     http://127.0.0.1:8906/oauth/callback
-     http://127.0.0.1:8907/oauth/callback
-     http://127.0.0.1:8908/oauth/callback
-     http://127.0.0.1:8909/oauth/callback
-     http://127.0.0.1:8910/oauth/callback
-     http://127.0.0.1:8911/oauth/callback
-     http://127.0.0.1:8912/oauth/callback
-     http://127.0.0.1:8913/oauth/callback
-     http://127.0.0.1:8914/oauth/callback
-     http://127.0.0.1:8915/oauth/callback
-     http://127.0.0.1:8916/oauth/callback
-     http://127.0.0.1:8917/oauth/callback
+     http://127.0.0.1:8898/oauth/callback, http://127.0.0.1:8899/oauth/callback, http://127.0.0.1:8900/oauth/callback, http://127.0.0.1:8901/oauth/callback, http://127.0.0.1:8902/oauth/callback, http://127.0.0.1:8903/oauth/callback, http://127.0.0.1:8904/oauth/callback, http://127.0.0.1:8905/oauth/callback, http://127.0.0.1:8906/oauth/callback, http://127.0.0.1:8907/oauth/callback, http://127.0.0.1:8908/oauth/callback, http://127.0.0.1:8909/oauth/callback, http://127.0.0.1:8910/oauth/callback, http://127.0.0.1:8911/oauth/callback, http://127.0.0.1:8912/oauth/callback, http://127.0.0.1:8913/oauth/callback, http://127.0.0.1:8914/oauth/callback, http://127.0.0.1:8915/oauth/callback, http://127.0.0.1:8916/oauth/callback, http://127.0.0.1:8917/oauth/callback
      ```
 5. Save and copy the **Client ID** — you'll need it in Step 3
 
