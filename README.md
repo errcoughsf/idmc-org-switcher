@@ -2,7 +2,7 @@
 
 Switches Claude Desktop between multiple IDMC orgs by updating the MCP config and restarting Claude. After the first login per org, switching is fully automatic — no browser tabs.
 
-Supports **Windows** and **macOS**.
+Supports **Windows** and **macOS** *(macOS support is untested — feedback welcome)*.
 
 ## Prerequisites
 
