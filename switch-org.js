@@ -415,6 +415,22 @@ async function addNewOrg() {
   console.log(`  Run: node switch-org.js ${key}\n`);
 }
 
+// --- exports (for tests) ---
+
+if (require.main !== module) {
+  module.exports = {
+    fetchMcpServers,
+    findOpenPorts,
+    applyProfile,
+    detectCurrentOrg,
+    saveTokenSnapshot,
+    restoreTokenSnapshot,
+    clearTokenCache,
+    MAX_SERVERS,
+  };
+  return;
+}
+
 // --- entry point ---
 
 const profiles = JSON.parse(fs.readFileSync(PROFILES_PATH, 'utf8')).profiles;
