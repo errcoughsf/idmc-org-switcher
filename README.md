@@ -2,6 +2,8 @@
 
 Switches Claude Desktop between multiple IDMC orgs by updating the MCP config and restarting Claude. After the first login per org, switching is fully automatic — no browser tabs.
 
+Supports **Windows** and **macOS**.
+
 ## Prerequisites
 
 - [Node.js](https://nodejs.org) v18 or later
@@ -14,10 +16,19 @@ Switches Claude Desktop between multiple IDMC orgs by updating the MCP config an
 
 ### Step 1 — Clone the repo and run the wizard
 
+**Windows:**
 ```
 git clone https://github.com/errcoughsf/idmc-org-switcher.git
 cd idmc-org-switcher
 copy org-profiles.example.json org-profiles.json
+node switch-org.js --add
+```
+
+**macOS:**
+```
+git clone https://github.com/errcoughsf/idmc-org-switcher.git
+cd idmc-org-switcher
+cp org-profiles.example.json org-profiles.json
 node switch-org.js --add
 ```
 
@@ -79,7 +90,9 @@ node switch-org.js my-org-name
 node switch-org.js another-org
 ```
 
-Or double-click `switch-org.bat` for an interactive menu.
+Or use the interactive menu launcher:
+- **Windows:** double-click `switch-org.bat`
+- **macOS:** run `./switch-org.sh` in a terminal (make it executable first with `chmod +x switch-org.sh`)
 
 ---
 

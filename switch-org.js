@@ -4,6 +4,7 @@
 // Switches Claude Desktop between IDMC orgs by rewriting claude_desktop_config.json,
 // swapping OAuth token snapshots, and restarting the app.
 // Usage: node switch-org.js [org-name | --add]
+// Supports: Windows and macOS
 
 const fs    = require('fs');
 const path  = require('path');
@@ -12,25 +13,23 @@ const https = require('https');
 const { execSync, spawn } = require('child_process');
 const readline = require('readline');
 
-// Claude Desktop stores its config and token cache under these Windows env vars.
-const LOCAL_APPDATA   = process.env.LOCALAPPDATA;
-const USER_PROFILE    = process.env.USERPROFILE;
+const IS_MAC = process.platform === 'darwin';
+const IS_WIN = process.platform === 'win32';
+const HOME   = process.env.HOME || process.env.USERPROFILE;
 
-// Primary config path. Some Claude Desktop installations also write a second copy
-// under Claude-Data/<version>/ — findDataConfig() locates that one dynamically.
-const MAIN_CONFIG     = path.join(LOCAL_APPDATA, 'Claude', 'claude_desktop_config.json');
+// Claude Desktop config location differs by OS.
+const MAIN_CONFIG = IS_MAC
+  ? path.join(HOME, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json')
+  : path.join(process.env.LOCALAPPDATA, 'Claude', 'claude_desktop_config.json');
 
-// mcp-remote stores OAuth tokens here. Files are named <url-hash>_tokens.json.
-// Both orgs share the same base URL so their cache keys collide — that's why we
-// snapshot and restore the whole directory on every switch instead of relying on
-// whatever tokens happen to be in the cache.
-const TOKEN_CACHE_DIR = path.join(USER_PROFILE, '.mcp-auth', 'mcp-remote-v1');
+// mcp-remote stores OAuth tokens here on both platforms.
+const TOKEN_CACHE_DIR = path.join(HOME, '.mcp-auth', 'mcp-remote-v1');
 
 // One subdirectory per org profile; each holds a copy of that org's token files.
-const SNAPSHOTS_DIR   = path.join(__dirname, 'org-snapshots');
+const SNAPSHOTS_DIR = path.join(__dirname, 'org-snapshots');
 
 // Org profile definitions (credentials, client IDs, URLs). Gitignored.
-const PROFILES_PATH   = path.join(__dirname, 'org-profiles.json');
+const PROFILES_PATH = path.join(__dirname, 'org-profiles.json');
 
 // --- registry ---
 
@@ -65,10 +64,12 @@ function fetchMcpServers(domain) {
 
 // --- helpers ---
 
-// Some Claude Desktop installations keep a second config copy in Claude-Data/<version>/.
-// Both copies need to be updated on every switch or one will be stale on next launch.
+// Some Claude Desktop installations on Windows keep a second config copy in
+// Claude-Data/<version>/. Both copies need to be updated or one will be stale on relaunch.
+// Mac only has one config location so this always returns null there.
 function findDataConfig() {
-  const dataRoot = path.join(LOCAL_APPDATA, 'Claude-Data');
+  if (IS_MAC) return null;
+  const dataRoot = path.join(process.env.LOCALAPPDATA, 'Claude-Data');
   if (!fs.existsSync(dataRoot)) return null;
   for (const sub of fs.readdirSync(dataRoot)) {
     const p = path.join(dataRoot, sub, 'claude_desktop_config.json');
@@ -95,10 +96,11 @@ function detectCurrentOrg(profiles) {
   }
 }
 
-// Looks up Claude Desktop's AppX Package Family Name so we can launch it via
-// the shell: protocol instead of a hardcoded exe path (which changes per version).
-// Returns null if Claude isn't installed as an AppX package.
+// Windows only: looks up Claude Desktop's AppX Package Family Name so we can
+// launch it via the shell: protocol instead of a hardcoded exe path.
+// Returns null on Mac or if Claude isn't installed as an AppX package.
 function getClaudeAUMID() {
+  if (!IS_WIN) return null;
   try {
     const name = execSync(
       'powershell -NoProfile -Command "Get-AppxPackage -Name Claude | Select-Object -First 1 -ExpandProperty PackageFamilyName"',
@@ -227,13 +229,43 @@ function clearTokenCache() {
 
 // --- process management ---
 
+// Synchronous sleep using SharedArrayBuffer — works on all platforms without
+// spawning a child process just to wait.
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 // Kills Claude Desktop and its mcp-remote children.
-// We scope the kill to processes whose exe path starts with the AppX install
-// location — this avoids accidentally killing Claude Code CLI (also named claude.exe)
-// which runs in the user's terminal and is a completely separate process.
-// mcp-remote children are killed by parent PID (not by name) for the same reason:
-// Claude Code also spawns mcp-remote processes and we must not touch those.
+//
+// Windows: scopes the kill to processes whose exe path starts with the AppX install
+// location, which avoids accidentally killing Claude Code CLI (also named claude.exe).
+// mcp-remote children are killed by parent PID, not by name, for the same reason.
+//
+// Mac: kills processes named exactly "Claude" (capital C), which matches the Desktop
+// app but not the CLI (lowercase "claude"). Then kills their direct children.
 function killClaude() {
+  if (IS_MAC) {
+    try {
+      const pidStr = execSync('pgrep -x "Claude" 2>/dev/null || true', { encoding: 'utf8' }).trim();
+      const pids = pidStr.split('\n').filter(Boolean);
+      if (pids.length) {
+        // Kill Claude Desktop first, then its orphaned mcp-remote children.
+        execSync(`kill ${pids.join(' ')} 2>/dev/null || true`);
+        sleepSync(600);
+        // pkill -P kills direct children of the given PID.
+        for (const pid of pids) {
+          try { execSync(`pkill -P ${pid} 2>/dev/null`); } catch (_) {}
+        }
+        sleepSync(300);
+      }
+      console.log('  Stopped Claude Desktop');
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Windows: scope kill to AppX install path so Claude Code CLI is not affected.
   try {
     execSync(
       'powershell -NoProfile -NonInteractive -Command "' +
@@ -259,11 +291,25 @@ function killClaude() {
   }
 }
 
-// Launches Claude Desktop via PowerShell Start-Process with the shell: URI.
-// We use PowerShell instead of explorer.exe because explorer.exe opens a
-// File Explorer window as a side effect when given a shell: URI from a script.
-// The 1500ms delay gives Windows time to fully release file handles after kill.
+// Launches Claude Desktop after an org switch.
+// Mac: uses `open -a Claude` — simple and version-independent.
+// Windows: uses PowerShell Start-Process with the shell: URI from the AppX AUMID.
+//   We use PowerShell instead of explorer.exe because explorer.exe opens a
+//   File Explorer window as a side effect when given a shell: URI from a script.
+// The 1500ms delay gives the OS time to fully release file handles after kill.
 function launchClaude(aumid) {
+  if (IS_MAC) {
+    setTimeout(() => {
+      try {
+        spawn('open', ['-a', 'Claude'], { detached: true, stdio: 'ignore' }).unref();
+        console.log('  Launched Claude Desktop');
+      } catch (_) {
+        console.log('  Auto-launch failed — please launch Claude Desktop manually.');
+      }
+    }, 1500);
+    return;
+  }
+
   if (!aumid) {
     console.log('  Could not detect Claude package — please launch Claude Desktop manually.');
     return;
@@ -302,7 +348,7 @@ function switchOrg(orgName, profiles) {
     saveTokenSnapshot(currentOrg);
   }
 
-  // Update both config files if Claude-Data/ copy exists.
+  // Update both config files if Claude-Data/ copy exists (Windows only).
   const configs = [MAIN_CONFIG, findDataConfig()].filter(Boolean);
   for (const cfgPath of configs) applyProfile(cfgPath, profile);
 
@@ -450,18 +496,21 @@ async function setupConfig(rl) {
   if (!clientId) { console.error('\n  Cancelled.\n'); process.exit(1); }
 
   // Build one mcp-remote entry per selected server, each on its own port.
+  // On Windows, npx must be wrapped in `cmd /c` to resolve correctly from Claude Desktop.
+  // On Mac, npx can be called directly.
   const mcpServers = {};
   servers.forEach(({ name, url }, i) => {
-    mcpServers[name] = {
-      command: 'cmd',
-      args: [
-        '/c', 'npx', '-y', 'mcp-remote',
-        url,
-        String(ports[i]),
-        '--static-oauth-client-info',
-        JSON.stringify({ client_id: clientId }),
-      ],
-    };
+    mcpServers[name] = IS_WIN
+      ? {
+          command: 'cmd',
+          args: ['/c', 'npx', '-y', 'mcp-remote', url, String(ports[i]),
+            '--static-oauth-client-info', JSON.stringify({ client_id: clientId })],
+        }
+      : {
+          command: 'npx',
+          args: ['-y', 'mcp-remote', url, String(ports[i]),
+            '--static-oauth-client-info', JSON.stringify({ client_id: clientId })],
+        };
   });
 
   if (fs.existsSync(MAIN_CONFIG)) backupConfig(MAIN_CONFIG);
