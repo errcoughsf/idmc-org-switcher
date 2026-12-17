@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 'use strict';
 
-const fs = require('fs');
+const fs   = require('fs');
 const path = require('path');
+const net  = require('net');
 const { execSync, spawn } = require('child_process');
 const readline = require('readline');
 
@@ -12,6 +13,30 @@ const MAIN_CONFIG     = path.join(LOCAL_APPDATA, 'Claude', 'claude_desktop_confi
 const TOKEN_CACHE_DIR = path.join(USER_PROFILE, '.mcp-auth', 'mcp-remote-v1');
 const SNAPSHOTS_DIR   = path.join(__dirname, 'org-snapshots');
 const PROFILES_PATH   = path.join(__dirname, 'org-profiles.json');
+
+// All 20 IDMC MCP servers in port order
+const MCP_SERVERS = [
+  { name: 'idmc-cdgc-catalog-asset-history',   path: 'cdgccatalogassethistory' },
+  { name: 'idmc-address-verification',          path: 'dqverifyaddress' },
+  { name: 'idmc-cdgc-catalog-discovery',        path: 'cdgccatalogdiscovery' },
+  { name: 'idmc-cdgc-catalog-enrichment',       path: 'cdgccatalogenrichment' },
+  { name: 'idmc-cdgc-data-quality-score',       path: 'cdgcdataqualityscore' },
+  { name: 'idmc-cdgc-metadata-search',          path: 'cdgcsearchmetadata' },
+  { name: 'idmc-claire-data-exploration-agent', path: 'dataexplorationagent' },
+  { name: 'idmc-claire-data-quality-agent',     path: 'dataqualityagent' },
+  { name: 'idmc-claire-orchestrator',           path: 'datamanagementorchestrator' },
+  { name: 'idmc-customer-identification',       path: 'searchcustomer' },
+  { name: 'idmc-order-management',              path: 'ordermanagement' },
+  { name: 'idmc-cdgc-data-profiling',           path: 'cdgcdataprofiling' },
+  { name: 'idmc-data-provisioning',             path: 'dataprovisioning' },
+  { name: 'idmc-data-quality-assets',           path: 'dataqualityassets' },
+  { name: 'idmc-asset-documentation',           path: 'idmcassetdocumentation' },
+  { name: 'idmc-asset-promotion',               path: 'diassetpromotion' },
+  { name: 'idmc-troubleshooting',               path: 'troubleshooting' },
+  { name: 'idmc-ipu-management',                path: 'ipumanagement' },
+  { name: 'idmc-mdm-configuration-authoring',   path: 'mdm-configuration-authoring' },
+  { name: 'idmc-mdm-data-stewarding',           path: 'mdm-data-stewarding' },
+];
 
 // --- helpers ---
 
@@ -106,7 +131,6 @@ function saveTokenSnapshot(orgName) {
   if (!fs.existsSync(TOKEN_CACHE_DIR)) return;
   const snapDir = path.join(SNAPSHOTS_DIR, orgName);
   fs.mkdirSync(snapDir, { recursive: true });
-  // Save tokens and discovery state; skip in-progress PKCE code verifier files
   const files = fs.readdirSync(TOKEN_CACHE_DIR).filter(f => f.endsWith('.json'));
   for (const f of files) {
     fs.copyFileSync(path.join(TOKEN_CACHE_DIR, f), path.join(snapDir, f));
@@ -118,7 +142,6 @@ function restoreTokenSnapshot(orgName) {
   const snapDir = path.join(SNAPSHOTS_DIR, orgName);
   if (!fs.existsSync(snapDir) || !fs.readdirSync(snapDir).length) return false;
 
-  // Clear current cache (all files including stale code verifiers)
   if (fs.existsSync(TOKEN_CACHE_DIR)) {
     for (const f of fs.readdirSync(TOKEN_CACHE_DIR)) {
       fs.unlinkSync(path.join(TOKEN_CACHE_DIR, f));
@@ -194,7 +217,6 @@ function switchOrg(orgName, profiles) {
 
   console.log(`\nSwitching to: ${orgName}  (${profile.description})\n`);
 
-  // Save tokens for the org we're leaving so we can restore them next time
   const currentOrg = detectCurrentOrg(profiles);
   if (currentOrg && currentOrg !== orgName) {
     saveTokenSnapshot(currentOrg);
@@ -203,7 +225,6 @@ function switchOrg(orgName, profiles) {
   const configs = [MAIN_CONFIG, findDataConfig()].filter(Boolean);
   for (const cfgPath of configs) applyProfile(cfgPath, profile);
 
-  // Restore saved tokens for the target org, or clear cache if first visit
   const hasSnapshot = restoreTokenSnapshot(orgName);
   if (!hasSnapshot) {
     clearTokenCache();
@@ -220,18 +241,83 @@ function switchOrg(orgName, profiles) {
   console.log(`\nDone. ${msg}\n`);
 }
 
-// --- add org wizard ---
+// --- port scanner ---
+
+function isPortAvailable(port) {
+  return new Promise(resolve => {
+    const server = net.createServer();
+    server.once('error', () => resolve(false));
+    server.once('listening', () => { server.close(); resolve(true); });
+    server.listen(port, '127.0.0.1');
+  });
+}
+
+async function findOpenPorts(count, startPort = 8898) {
+  const ports = [];
+  let port = startPort;
+  while (ports.length < count) {
+    if (port > 65535) throw new Error('Could not find enough open ports');
+    if (await isPortAvailable(port)) ports.push(port);
+    port++;
+  }
+  return ports;
+}
+
+// --- setup wizard ---
 
 function askQuestion(rl, prompt) {
   return new Promise(resolve => rl.question(prompt, answer => resolve(answer.trim())));
 }
 
+async function setupConfig(rl) {
+  console.log('\n  Setting up Claude Desktop MCP config...\n');
+
+  const domain = await askQuestion(rl, '  IDMC host (e.g. dmp-us.informaticacloud.com):  ');
+  if (!domain) { console.error('\n  Cancelled.\n'); process.exit(1); }
+
+  process.stdout.write('\n  Scanning for available ports...');
+  const ports = await findOpenPorts(MCP_SERVERS.length);
+  console.log(` found ${ports.length} open ports\n`);
+
+  console.log('  Register these redirect URIs in your IDMC OAuth client (Public type, Auth Code + PKCE):\n');
+  console.log('  ' + ports.map(p => `http://127.0.0.1:${p}/oauth/callback`).join(', '));
+  console.log('');
+
+  const clientId = await askQuestion(rl, '  OAuth Client ID (create the client in IDMC first, then paste here): ');
+  if (!clientId) { console.error('\n  Cancelled.\n'); process.exit(1); }
+
+  const mcpServers = {};
+  MCP_SERVERS.forEach(({ name, path: mcpPath }, i) => {
+    mcpServers[name] = {
+      command: 'cmd',
+      args: [
+        '/c', 'npx', '-y', 'mcp-remote',
+        `https://mcp.${domain}/mcp-servers/public/${mcpPath}`,
+        String(ports[i]),
+        '--static-oauth-client-info',
+        JSON.stringify({ client_id: clientId }),
+      ],
+    };
+  });
+
+  if (fs.existsSync(MAIN_CONFIG)) backupConfig(MAIN_CONFIG);
+  fs.mkdirSync(path.dirname(MAIN_CONFIG), { recursive: true });
+  fs.writeFileSync(MAIN_CONFIG, JSON.stringify({ mcpServers }, null, 2) + '\n');
+  console.log('\n  Wrote:', MAIN_CONFIG);
+}
+
+// --- add org wizard ---
+
 async function addNewOrg() {
-  const existing = JSON.parse(fs.readFileSync(PROFILES_PATH, 'utf8'));
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 
-  console.log('\nConfigure a new IDMC org\n');
-  console.log('  Tip: When creating the OAuth client in IDMC, choose "Public" (not Confidential).\n');
+  if (!fs.existsSync(MAIN_CONFIG)) {
+    await setupConfig(rl);
+  }
+
+  const existing = JSON.parse(fs.readFileSync(PROFILES_PATH, 'utf8'));
+
+  console.log('\n  Add an org profile\n');
 
   const key         = await askQuestion(rl, '  Profile name (e.g. my-org):                    ');
   const description = await askQuestion(rl, '  Description (e.g. My Org - US):                ');
@@ -256,8 +342,8 @@ async function addNewOrg() {
       password,
       identity_url: `https://${domain}/identity-service`,
       client_id: 'cdlg_app',
-      claire_api_url: `https://claire-gpt-api.${domain}`
-    }
+      claire_api_url: `https://claire-gpt-api.${domain}`,
+    },
   };
 
   fs.writeFileSync(PROFILES_PATH, JSON.stringify(existing, null, 2) + '\n');
